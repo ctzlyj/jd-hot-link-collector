@@ -103,7 +103,38 @@ class CollectionIntegrity(unittest.TestCase):
         book.active.delete_rows(3)
         book.save(workbook)
         book.close()
-        self.assertEqual(self.verify.run()["results"][0]["state"], "VALIDATION_ERROR")
+        row = self.verify.run()["results"][0]
+        self.assertEqual((row["state"],row["error"]), ("VALIDATION_ERROR","WORKBOOK_SKU_COUNT_MISMATCH"))
+
+    def test_source_price_wins_over_matching_workbook_and_metadata(self):
+        self.assertTrue(self.verify_after_resume()["complete"])
+        path = self.stage/"packages/101/package_metadata.json"
+        meta = self.pack.load(path)
+        meta["arrivalPrices"]["101"] = "88"
+        self.save(path, meta)
+        workbook = Path(meta["finalFolder"])/"商品信息.xlsx"
+        book = load_workbook(workbook)
+        book.active.cell(2,8).value = 88
+        book.save(workbook)
+        book.close()
+        self.pack.verify_table(workbook,meta)
+        report = self.verify.run()
+        self.assertFalse(report["complete"])
+        self.assertEqual(report["results"][0]["error"], "FULL_ROW_CONTENT_MISMATCH")
+        self.assertEqual(report["results"][1]["state"], "VERIFIED")
+
+    def test_intact_workbook_does_not_excuse_changed_metadata(self):
+        self.assertTrue(self.verify_after_resume()["complete"])
+        path = self.stage/"packages/101/package_metadata.json"
+        source = self.pack.load(path)
+        for key, value in (("arrivalPrices","88"), ("priceSources","different-source")):
+            with self.subTest(field=key):
+                changed = dict(source)
+                changed[key] = dict(source[key], **{"101":value})
+                self.save(path,changed)
+                row = self.verify.run()["results"][0]
+                self.assertEqual(row["error"],"SKU_METADATA_MISMATCH")
+                self.assertFalse(row["complete"])
 
     def test_foreign_spu_and_incomplete_axis_do_not_supply_prices(self):
         path = self.stage/"data/102.json"

@@ -47,9 +47,6 @@ def run():
     prices={v['sku']:live_data(v['sku']) for v in rows}
     check_variant_scope(main,prices)
     if any(v is None for v in prices.values()):raise ValueError('SKU_PRICE_EVIDENCE_MISSING')
-    if (metadata.get('variants')!=rows or metadata.get('arrivalPrices')!={k:v['pp'] for k,v in prices.items()}
-        or metadata.get('priceSources')!={k:v.get('priceSource','bestPromotion.purchasePrice') for k,v in prices.items()}):
-     raise ValueError('SKU_METADATA_MISMATCH')
     detail_cache=STAGE/'details_ordered'/(str(main['realSpuId'])+'.json')
     if not detail_cache.is_file():raise ValueError('DETAIL_SOURCE_CACHE_MISSING')
     detail_urls=json.loads(detail_cache.read_text(encoding='utf-8-sig'))
@@ -60,11 +57,19 @@ def run():
     entries=[e for e in entries if e['url'] not in dead_detail]
     entries=readback_entries(entries,metadata.get("sourceNotes", []))
     verified_media=verify_media_evidence(folder,STAGE,entries)
-    expected=table_matrix(main,rows,prices);verify_table(folder/'商品信息.xlsx',metadata)
-    wb=load_workbook(folder/'商品信息.xlsx',read_only=True,data_only=False);actual=list(wb.active.values)[1:];wb.close()
+    # Rebuild the table independently. A matching edit to the workbook and its
+    # metadata must still be reported as a disagreement with the source rows.
+    expected=table_matrix(main,rows,prices)
+    wb=load_workbook(folder/'商品信息.xlsx',read_only=True,data_only=False)
+    try:actual=list(wb.active.values)[1:]
+    finally:wb.close()
     if len(actual)!=len(expected):raise ValueError('WORKBOOK_SKU_COUNT_MISMATCH')
     for a,e in zip(actual,expected):
      if list(a)!=[x if x!='' else None for x in e]:raise ValueError('FULL_ROW_CONTENT_MISMATCH')
+    if (metadata.get('variants')!=rows or metadata.get('arrivalPrices')!={k:v['pp'] for k,v in prices.items()}
+        or metadata.get('priceSources')!={k:v.get('priceSource','bestPromotion.purchasePrice') for k,v in prices.items()}):
+     raise ValueError('SKU_METADATA_MISMATCH')
+    verify_table(folder/'商品信息.xlsx',metadata)
     if receipt['keyword']!=kw or folder.parent.name!=kw:raise ValueError('KEYWORD_FOLDER_WRONG')
     if receipt['skuCount']!=len(rows) or receipt['images']!=metadata['expectedImages']:raise ValueError('MANIFEST_COUNT_WRONG')
     for name in ['主图','详情图','SKU图','主图视频']:
